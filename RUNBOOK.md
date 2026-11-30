@@ -12,8 +12,22 @@
 sw_vers                      # 必须是 macOS：判分依赖 otool / du / APFS 行为
 python3 --version            # 3.9+
 make --version
-df -h /tmp | tail -1         # 需要 ≥3 GB 空闲（20 万文件的 fixture 约 1.2 GB）
+df -h /tmp | tail -1         # 需要 ≥300 MB 空闲（实测见下方「资源占用」）
 ```
+
+### 资源占用（20 万文件，实测）
+
+| 项 | 数值 |
+|---|---:|
+| fixture 文件数 | 200,189 个文件 / 321 个目录 |
+| `du` 报的占用 | **120 KB**（文件全是 0 字节，索引只需要文件名） |
+| **文件系统实际消耗** | **约 93 MB**（`df` 前后差值；20 万个 inode 的元数据，`du` 不计） |
+| 生成耗时 / 峰值内存 | 59 秒 / **109 MB** |
+| 判分器峰值内存 | **91 MB** |
+| 实现建索引时峰值内存 | 约 96 MB |
+| 索引文件（参考实现） | 17 MB（朴素线性）/ 30 MB（deepseek-flash 的实现） |
+
+**关键点：这道题不吃磁盘，吃的是 inode。** 0 字节文件让 `du` 显示 120 KB，但 20 万个 inode 实打实占约 93 MB。机械盘上生成会慢一个数量级——必须放 SSD。
 
 Rust 不是必需的——`Makefile` 会自动识别 `src/Cargo.toml`、`go.mod`、`Package.swift`。模型用别的语言也行，只要能被 `make build` 构建出 `target/release/bolt`。
 

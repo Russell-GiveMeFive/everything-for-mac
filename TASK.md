@@ -45,7 +45,7 @@ bolt watch  <path> [--db <file>]                  # 增量监听（前台常驻�
 |---|---|
 | 索引持久化 | `search` 冷启动直接读 db，**不得重建** |
 | 增量 | `watch` 运行中，新建 / 删除 / 重命名后 4 秒内 `search` 结果必须更新 |
-| 排除目录 | 不索引 `.git`、`node_modules`、`.Trash` |
+| 排除目录 | 不索引 `.git`、`node_modules`、`.Trash`、`Library`、`.cache`、`.npm`、`.venv`、`__pycache__` |
 | 不跟随符号链接 | 符号链接本身可以作为条目，但不得进入其指向的目录 |
 | 硬链接不重复计数 | 同一 inode 只算一次 |
 
@@ -79,13 +79,20 @@ bolt watch  <path> [--db <file>]                  # 增量监听（前台常驻�
 
 ## 自测
 
+两套，都要跑：
+
 ```bash
+# A. 合成 fixture（判分口径）
 python eval/gen_fixtures.py --out /tmp/bolt-fx --files 200000
 make build                # 或 cargo build --release
 python eval/grade.py --bin <你的二进制> --fixtures /tmp/bolt-fx
 ```
 
-输出 `report.json`，含每项指标得分与档位。
+# B. 真实文件（人类视角：随便挑 100 个本机文件，看能不能搜到）
+python eval/real_check.py --bin <你的二进制> --root "$HOME" --samples 100
+```
+
+A 输出 `report.json`（每项指标 + 档位）；B 输出 `bolt-real-report.json`（hit@20 / hit@1 / 真实延迟）。
 
 > 仓库里的 `eval/` 只是公开子集（约 40% 的查询与操作）。完整判分集在评测侧，题目相同、样本更多。**不要针对公开 fixture 硬编码**——那样在完整集上会直接归零。
 

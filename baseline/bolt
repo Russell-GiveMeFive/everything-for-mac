@@ -21,7 +21,8 @@ import unicodedata
 from pathlib import Path
 
 DEFAULT_DB = ".bolt.idx"
-SKIP = {".git", "node_modules", ".Trash", ".DS_Store"}
+SKIP = {".git", "node_modules", ".Trash", ".DS_Store", "Library", ".cache",
+        ".npm", ".venv", "__pycache__", ".dshhome", ".uvcache", ".uvpy"}
 
 
 def norm(s: str) -> str:

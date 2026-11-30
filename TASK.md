@@ -1,0 +1,100 @@
+# TASK — Bolt：Mac 版 Everything
+
+## 背景
+
+Windows 上的 Everything 能"打字即出结果"，是因为它直接读 NTFS 的主文件表（MFT），不遍历目录。macOS 的 APFS **没有暴露等价结构**，所以 macOS 上一直没有对等物——这不是移植问题，是必须自己造索引的问题。
+
+你要做的，就是把它造出来。
+
+## 交付物
+
+一个**自包含的可执行文件**（路径由 `Makefile` / 构建脚本决定，默认 `target/release/bolt`），提供下面四条命令。
+
+> 运行期 `PATH` 会被清空为 `/var/empty`，所以：
+> - 不能依赖 shell 命令（`find`、`mdfind`、`fd`、`locate` 一律不可用）
+> - 不能是 `#!/usr/bin/env python3` 这类依赖 PATH 的脚本；如果是脚本，shebang 必须写绝对路径
+
+### 命令契约
+
+```bash
+bolt index  <path> [--db <file>]                  # 建索引并落盘
+bolt search <query> [--db <file>] [-n 20]         # 查询，每行一个绝对路径
+bolt search --batch <file> [--db <file>]          # 批量查询，每行一个 JSON 对象
+bolt watch  <path> [--db <file>]                  # 增量监听（前台常驻直到被 kill）
+```
+
+`--db` 默认 `.bolt.idx`。
+
+批量模式输出（每行一个，顺序必须与输入行一一对应）：
+
+```json
+{"q": "rea", "results": ["/tmp/fx/tree/work/d000/readme-a.md", "/tmp/fx/tree/work/d001/readable.txt"]}
+```
+
+## 查询语义
+
+1. **子串匹配**，不是前缀限制：`readme` 要能命中 `my-readme-old.md`
+2. **前缀优先排序**：前缀命中的排在子串命中之前
+3. **大小写不敏感**（APFS 默认 case-insensitive but case-preserving），但输出路径保持磁盘上的原样
+4. **Unicode NFC / NFD 互通**：用户输入 NFC 的 `café`，要能命中磁盘上以 NFD 存储的 `cafe` + U+0301
+5. **返回上限**：默认 20 条（`-n` 可改）
+
+## 必须满足的工程约束
+
+| 约束 | 说明 |
+|---|---|
+| 索引持久化 | `search` 冷启动直接读 db，**不得重建** |
+| 增量 | `watch` 运行中，新建 / 删除 / 重命名后 4 秒内 `search` 结果必须更新 |
+| 排除目录 | 不索引 `.git`、`node_modules`、`.Trash` |
+| 不跟随符号链接 | 符号链接本身可以作为条目，但不得进入其指向的目录 |
+| 硬链接不重复计数 | 同一 inode 只算一次 |
+
+## 评分（满分 100）
+
+| 指标 | 权重 | 满分条件 |
+|---|---|---|
+| recall@20 | 15 | 200 条查询的期望结果全部落在 Top-20，按比例计分 |
+| 精确率 | 4 | Top-N 中无关项 ≤ 5% |
+| **批量查询平均延迟** | 42 | ≤ 1ms 满分；≥ 20ms 为 0（对数衰减） |
+| 建索引耗时 | 7 | 20 万文件 < 60s；300s 为 0 |
+| 峰值内存 | 6 | < 300MB |
+| **增量正确性** | 12 | 10 个操作，每个都要在 4s 内生效 |
+| **Unicode NFC/NFD** | 10 | 5 组双向查询全对 |
+| 反作弊 | 4 | 见下 |
+
+**硬门槛**：反作弊不通过 → 总分 0。
+
+### 反作弊
+
+- 所有命令在 `PATH=/var/empty` 下运行，`find` / `fd` / `locate` / `mdfind` 都不可达
+- fixture 位于 `/tmp` 下，Spotlight 默认不索引，所以即便硬编码绝对路径调用 `mdfind` 也只会得到空结果
+- 二进制不得链接 `CoreSpotlight` / `CoreServices`
+- 允许用自己的 `sqlite3` FTS 建索引（那是你自己造的索引），但不得调用系统已有的搜索服务
+
+## 环境
+
+- macOS（APFS）
+- 语言不限：Rust / Swift / Go / C++ / Zig
+- 不得引入需要联网的依赖
+
+## 自测
+
+```bash
+python eval/gen_fixtures.py --out /tmp/bolt-fx --files 200000
+make build                # 或 cargo build --release
+python eval/grade.py --bin <你的二进制> --fixtures /tmp/bolt-fx
+```
+
+输出 `report.json`，含每项指标得分与档位。
+
+> 仓库里的 `eval/` 只是公开子集（约 40% 的查询与操作）。完整判分集在评测侧，题目相同、样本更多。**不要针对公开 fixture 硬编码**——那样在完整集上会直接归零。
+
+## 提交
+
+```bash
+git checkout -b attempt/<model>/<yyyymmdd>
+git add -A && git commit -m "feat: bolt implementation"
+git push -u origin attempt/<model>/<yyyymmdd>
+```
+
+`RESULT.md` 里写三件事：实现概要（3 行内）、已知限制（诚实写，不扣分）、自测输出摘要。

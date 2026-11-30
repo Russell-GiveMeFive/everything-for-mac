@@ -1,0 +1,122 @@
+#!/usr/bin/python3
+"""Naive reference implementation of the `bolt` CLI.
+
+It exists so the grader has a calibration anchor and so the interface is
+unambiguous.  It is intentionally the slowest possible design (linear scan),
+so it scores near zero on latency and should never be shipped as a solution.
+
+    bolt index <path> [--db FILE]
+    bolt search <query> [--db FILE] [-n N]
+    bolt search --batch <file> [--db FILE]
+    bolt watch <path> [--db FILE]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+DEFAULT_DB = ".bolt.idx"
+SKIP = {".git", "node_modules", ".Trash", ".DS_Store"}
+
+
+def norm(s: str) -> str:
+    return unicodedata.normalize("NFC", s).casefold()
+
+
+def cmd_index(args) -> int:
+    root = Path(args.path).resolve()
+    rows = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in SKIP]
+        for f in filenames:
+            p = os.path.join(dirpath, f)
+            rows.append([p, norm(f)])
+    Path(args.db).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.db).write_text(json.dumps(rows))
+    return 0
+
+
+def load(db: str) -> list[list[str]]:
+    p = Path(db)
+    if not p.exists():
+        sys.stderr.write("no index; run `bolt index` first\n")
+        sys.exit(2)
+    return json.loads(p.read_text())
+
+
+def match(rows, query: str, limit: int) -> list[str]:
+    q = norm(query)
+    prefix, contains = [], []
+    for path, name in rows:
+        if name.startswith(q):
+            prefix.append(path)
+        elif q in name:
+            contains.append(path)
+    out = prefix + contains
+    return out[:limit]
+
+
+def cmd_search(args) -> int:
+    rows = load(args.db)
+    if args.batch:
+        for line in Path(args.batch).read_text().splitlines():
+            q = line.strip()
+            if not q:
+                continue
+            print(json.dumps({"q": q, "results": match(rows, q, args.n)}, ensure_ascii=False))
+        return 0
+    for p in match(rows, args.query, args.n):
+        print(p)
+    return 0
+
+
+def cmd_watch(args) -> int:
+    """Poll-and-reindex.  Slow, but it is a baseline."""
+    root = Path(args.path).resolve()
+    seen = {}
+    while True:
+        cur = {}
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if d not in SKIP]
+            for f in filenames:
+                p = os.path.join(dirpath, f)
+                cur[p] = norm(f)
+        if cur != seen:
+            rows = [[p, n] for p, n in cur.items()]
+            Path(args.db).write_text(json.dumps(rows))
+            seen = cur
+        time.sleep(0.5)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="bolt")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("index")
+    p.add_argument("path")
+    p.add_argument("--db", default=DEFAULT_DB)
+    p.set_defaults(fn=cmd_index)
+
+    p = sub.add_parser("search")
+    p.add_argument("query", nargs="?")
+    p.add_argument("--db", default=DEFAULT_DB)
+    p.add_argument("-n", type=int, default=20)
+    p.add_argument("--batch")
+    p.set_defaults(fn=cmd_search)
+
+    p = sub.add_parser("watch")
+    p.add_argument("path")
+    p.add_argument("--db", default=DEFAULT_DB)
+    p.set_defaults(fn=cmd_watch)
+
+    args = ap.parse_args()
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
